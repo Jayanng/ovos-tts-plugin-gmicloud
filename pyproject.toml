@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ovos-tts-plugin-gmicloud"
+version = "0.1.0"
+description = "OpenVoiceOS text-to-speech plugin for GMI Cloud speech models."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Jayanng" }]
+keywords = ["ovos", "openvoiceos", "tts", "text-to-speech", "gmi-cloud", "plugin"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "ovos-plugin-manager>=2.2,<4",
+    "ovos-utils>=0.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[project.urls]
+Homepage = "https://github.com/Jayanng/ovos-tts-plugin-gmicloud"
+Repository = "https://github.com/Jayanng/ovos-tts-plugin-gmicloud"
+Issues = "https://github.com/Jayanng/ovos-tts-plugin-gmicloud/issues"
+
+[project.entry-points."opm.tts"]
+ovos-tts-plugin-gmicloud = "ovos_tts_plugin_gmicloud:GmicloudTTSPlugin"
+
+[project.entry-points."opm.tts.config"]
+"ovos-tts-plugin-gmicloud.config" = "ovos_tts_plugin_gmicloud:GmicloudTTSConfig"
+
+[tool.setuptools.packages.find]
+include = ["ovos_tts_plugin_gmicloud*"]
+
+[tool.setuptools.package-data]
+ovos_tts_plugin_gmicloud = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
