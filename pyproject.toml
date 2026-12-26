@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ovos-tts-plugin-gmicloud"
-version = "0.1.0"
+version = "0.1.1"
 description = "OpenVoiceOS text-to-speech plugin for GMI Cloud speech models."
 readme = "README.md"
 license = "Apache-2.0"

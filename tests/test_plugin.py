@@ -82,6 +82,7 @@ from ovos_tts_plugin_gmicloud import (
     GmicloudTTSConfig,
     GmicloudTTSError,
     GmicloudTTSPlugin,
+    _check_public_https_url,
     build_payload,
     check_wav,
     default_voice,
@@ -522,6 +523,120 @@ class AuditRegressionTests(unittest.TestCase):
         )
         with self.assertRaises(GmicloudTTSError):
             GmicloudClient(BASE_CONFIG, opener=opener).synthesize("Hello")
+
+    def test_proxied_audio_url_allows_local_fake_ip_dns(self):
+        # Proxied setups return synthetic 198.18.0.0/15 answers locally for
+        # public hosts while the proxy resolves the real address. The local
+        # answer is never connected to, so it must not reject the URL.
+        with (
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.getproxies",
+                return_value={"https": "http://proxy.example:3128"},
+            ),
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.proxy_bypass",
+                return_value=False,
+            ),
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("198.18.197.86", 443))],
+            ),
+        ):
+            _check_public_https_url("https://media.example/a.wav", resolve=True)
+
+    def test_proxied_audio_url_private_dns_still_rejected(self):
+        with (
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.getproxies",
+                return_value={"https": "http://proxy.example:3128"},
+            ),
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.proxy_bypass",
+                return_value=False,
+            ),
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("192.168.1.1", 443))],
+            ),
+            self.assertRaises(GmicloudTTSError),
+        ):
+            _check_public_https_url("https://media.example/a.wav", resolve=True)
+
+    def test_proxy_bypass_checked_with_explicit_port(self):
+        # ProxyHandler checks NO_PROXY against host:port, so a
+        # port-qualified entry must be seen by this check too.
+        bypass = mock.Mock(return_value=True)
+        with (
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.getproxies",
+                return_value={"https": "http://proxy.example:3128"},
+            ),
+            mock.patch("ovos_tts_plugin_gmicloud.urllib.request.proxy_bypass", bypass),
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("10.0.0.1", 443))],
+            ),
+            self.assertRaises(GmicloudTTSError),
+        ):
+            _check_public_https_url("https://media.example:8443/a.wav", resolve=True)
+        bypass.assert_called_once_with("media.example:8443")
+
+    def test_noncanonical_numeric_audio_host_rejected(self):
+        for host in (
+            "2130706433",
+            "0x7f000001",
+            "0177.0.0.1",
+            "localhost.",
+            "foo.localhost",
+            "db.internal",
+            "nas.home.arpa",
+            "intranet",
+        ):
+            with self.assertRaises(GmicloudTTSError, msg=host):
+                _check_public_https_url(f"https://{host}/a.wav", resolve=True)
+
+    def test_direct_audio_url_private_dns_rejected(self):
+        for address in ("198.18.1.1", "10.0.0.1", "192.168.1.1"):
+            with (
+                mock.patch(
+                    "ovos_tts_plugin_gmicloud.urllib.request.getproxies",
+                    return_value={},
+                ),
+                mock.patch(
+                    "ovos_tts_plugin_gmicloud.socket.getaddrinfo",
+                    return_value=[(2, 1, 6, "", (address, 443))],
+                ),
+                self.assertRaises(GmicloudTTSError, msg=address),
+            ):
+                _check_public_https_url("https://media.example/a.wav", resolve=True)
+
+    def test_no_proxy_bypass_audio_url_still_dns_checked(self):
+        with (
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.getproxies",
+                return_value={"https": "http://proxy.example:3128"},
+            ),
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.proxy_bypass",
+                return_value=True,
+            ),
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("10.0.0.1", 443))],
+            ),
+            self.assertRaises(GmicloudTTSError),
+        ):
+            _check_public_https_url("https://media.example/a.wav", resolve=True)
+
+    def test_proxied_literal_private_audio_url_still_rejected(self):
+        with (
+            mock.patch(
+                "ovos_tts_plugin_gmicloud.urllib.request.getproxies",
+                return_value={"https": "http://proxy.example:3128"},
+            ),
+            self.assertRaises(GmicloudTTSError),
+        ):
+            _check_public_https_url("https://127.0.0.1/a.wav", resolve=True)
 
     def test_wav_candidate_preferred_over_thumbnail(self):
         opener = FakeOpener(

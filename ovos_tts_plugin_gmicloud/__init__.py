@@ -166,29 +166,92 @@ def extract_audio_url(data: dict[str, Any]) -> str | None:
     return urls[0] if urls else None
 
 
+# RFC 2544 benchmarking range. Proxied setups commonly hand out synthetic
+# fake-IP answers from this range for public hostnames while the proxy
+# resolves the real address, so it is the one non-global range a proxied
+# hostname may resolve to locally.
+_FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
+
+
+def _https_proxy_handles(parsed: Any, host: str) -> bool:
+    """Return True when urllib will send this URL through an HTTPS proxy.
+
+    The default opener is built with urllib's environment ProxyHandler.
+    ProxyHandler checks proxy_bypass against the request host including an
+    explicit port, so the same host:port form is checked here; a
+    port-qualified NO_PROXY entry must not make this check believe a
+    direct connection will be proxied.
+    """
+    proxies = urllib.request.getproxies()
+    if "https" not in proxies:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    bypass_host = host
+    if port is not None:
+        bypass_host = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return not urllib.request.proxy_bypass(bypass_host)
+
+
 def _check_public_https_url(url: str, resolve: bool = False) -> None:
     parsed = urlparse(url)
-    host = parsed.hostname or ""
+    raw_host = parsed.hostname or ""
+    host = raw_host.rstrip(".")
     if parsed.scheme != "https" or not host or parsed.username or parsed.password:
         raise GmicloudTTSError("GMI Cloud returned an invalid audio URL")
-    if host == "localhost" or host.endswith(".local"):
+    if host == "localhost" or host.endswith(
+        (".localhost", ".local", ".internal", ".home.arpa")
+    ):
         raise GmicloudTTSError("GMI Cloud returned a non-public audio URL")
     try:
+        # Literal addresses are checked even when proxied: a proxy asked to
+        # fetch a private literal would still reach that private target.
         addresses = [ipaddress.ip_address(host)]
     except ValueError:
+        # Noncanonical numeric forms (2130706433, 0x7f000001, 0177.0.0.1)
+        # are not IP literals to ipaddress but some resolvers and proxies
+        # still read them as addresses. No real media hostname looks like
+        # one, so reject them instead of trusting resolution to catch them.
+        labels = host.split(".")
+        if len(labels) < 2:
+            # Single-label names resolve through search domains to
+            # intranet hosts; no public media hostname is single-label.
+            raise GmicloudTTSError("GMI Cloud returned a non-public audio URL")
+        if all(
+            label.isdigit() or (label.lower().startswith("0x") and len(label) > 2)
+            for label in labels
+        ):
+            raise GmicloudTTSError("GMI Cloud returned a non-public audio URL")
         addresses = []
         if resolve:
+            # Raw host, trailing dot included, matches the request host
+            # urllib checks NO_PROXY against.
+            proxied = _https_proxy_handles(parsed, raw_host)
             try:
                 infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
             except OSError as error:
-                raise GmicloudTTSError(
-                    "GMI Cloud audio host could not be resolved"
-                ) from error
+                if not proxied:
+                    raise GmicloudTTSError(
+                        "GMI Cloud audio host could not be resolved"
+                    ) from error
+                # The proxy resolves the hostname itself; a local resolver
+                # that cannot answer does not make the URL non-public.
+                infos = []
             for info in infos:
                 try:
                     addresses.append(ipaddress.ip_address(info[4][0]))
                 except ValueError:
                     pass
+            if proxied:
+                # The proxy, not the local answer, is connected to. Allow
+                # global answers and synthetic fake-IP answers, but a
+                # local answer in a real private, loopback or link-local
+                # range still marks the hostname as non-public.
+                addresses = [
+                    address for address in addresses if address not in _FAKE_IP_NETWORK
+                ]
     if any(not address.is_global for address in addresses):
         raise GmicloudTTSError("GMI Cloud returned a non-public audio URL")
 
